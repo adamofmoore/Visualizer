@@ -113,6 +113,19 @@ input:focus-visible {
   cursor: crosshair;
 }
 
+.stage-wrap.chrome-hidden,
+.stage-wrap.chrome-hidden .stage-canvas {
+  cursor: none;
+}
+
+.stage-wrap.chrome-hidden .top-toolbar,
+.stage-wrap.chrome-hidden .bottom-cluster,
+.stage-wrap.chrome-hidden .dock-row,
+.stage-wrap.chrome-hidden .playback-bar {
+  opacity: 0;
+  pointer-events: none;
+}
+
 /* --- Top Floating Toolbar --- */
 .top-toolbar {
   position: absolute;
@@ -128,6 +141,8 @@ input:focus-visible {
   backdrop-filter: blur(14px);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
+  opacity: 1;
+  transition: opacity 220ms var(--ease-out);
 }
 
 .brand-mark {
@@ -260,8 +275,10 @@ input:focus-visible {
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  width: min(760px, calc(100% - 28px));
+  width: min(780px, calc(100% - 28px));
   pointer-events: none;
+  opacity: 1;
+  transition: opacity 220ms var(--ease-out);
 }
 
 .dock-row,
@@ -417,6 +434,7 @@ input:focus-visible {
   justify-content: space-between;
   gap: 10px;
   min-width: 0;
+  flex-wrap: wrap;
 }
 
 .track-empty-label {
@@ -424,6 +442,49 @@ input:focus-visible {
   color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.source-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.live-bar-row {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.live-bar-row .source-actions {
+  flex-shrink: 0;
+}
+
+.live-source-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.live-source-name {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.live-source-hint {
+  font-size: var(--text-sm);
+  color: var(--accent);
   white-space: nowrap;
 }
 
@@ -461,6 +522,11 @@ input:focus-visible {
   gap: 10px;
   padding: 14px 16px 10px;
   border-bottom: 1px solid var(--border-subtle);
+}
+
+.panel-header .btn-secondary {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .panel-scene-title {
@@ -574,18 +640,108 @@ input:focus-visible {
 .text-input {
   width: 100%;
   height: 36px;
-  padding: 0 10px;
+  padding: 0 12px;
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   color: var(--text-primary);
   font-size: var(--text-sm);
-  transition: border-color 150ms var(--ease-out);
+  line-height: 34px;
+  transition: border-color 150ms var(--ease-out), background-color 150ms var(--ease-out);
 }
 
-.select-input:hover,
-.text-input:hover {
+.select-input {
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+@supports not (appearance: base-select) {
+  .select-input {
+    appearance: none;
+    -webkit-appearance: none;
+    padding-right: 34px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.5 4.25L6 7.75L9.5 4.25' stroke='%23a4b1c6' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 12px center;
+    background-size: 12px 12px;
+  }
+}
+
+@supports (appearance: base-select) {
+  .select-input,
+  .select-input::picker(select) {
+    appearance: base-select;
+  }
+
+  .select-input {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    line-height: 1.2;
+    padding: 0 12px;
+    background-image: none;
+  }
+
+  .select-input::picker-icon {
+    color: var(--text-secondary);
+    font-size: 0.7rem;
+    margin-inline-start: auto;
+    transition: transform 160ms var(--ease-out), color 160ms var(--ease-out);
+  }
+
+  .select-input:open::picker-icon {
+    transform: rotate(180deg);
+    color: var(--accent);
+  }
+
+  .select-input::picker(select) {
+    margin-block-start: 4px;
+    padding: 4px;
+    background-color: var(--bg-panel);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+  }
+
+  .select-input option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 10px;
+    border-radius: 4px;
+    color: var(--text-primary);
+    cursor: pointer;
+  }
+
+  .select-input option:hover {
+    background-color: var(--bg-surface-hover);
+  }
+
+  .select-input option:checked {
+    background-color: var(--accent-bg);
+    color: var(--accent);
+  }
+
+  .select-input option::checkmark {
+    color: var(--accent);
+  }
+}
+
+.select-input option {
+  background-color: var(--bg-panel);
+  color: var(--text-primary);
+}
+
+.select-input:hover:not(:disabled),
+.text-input:hover:not(:disabled) {
   border-color: var(--border-strong);
+}
+
+.select-input:disabled,
+.text-input:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .checkbox-row {
@@ -597,11 +753,22 @@ input:focus-visible {
   cursor: pointer;
 }
 
+.checkbox-row:has(input:disabled) {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
 .checkbox-row input[type='checkbox'] {
   width: 18px;
   height: 18px;
+  margin: 0;
+  flex-shrink: 0;
   accent-color: var(--accent);
   cursor: pointer;
+}
+
+.checkbox-row input[type='checkbox']:disabled {
+  cursor: not-allowed;
 }
 
 /* --- Native Range Slider (Modern Web Guidance compliant) --- */
@@ -609,6 +776,14 @@ input:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.slider-field.disabled {
+  opacity: 0.45;
+}
+
+.slider-field.disabled input[type='range'].studio-range {
+  cursor: not-allowed;
 }
 
 .slider-header {
@@ -726,10 +901,11 @@ input[type='range'].studio-range:focus-visible {
   justify-content: center;
   gap: 8px;
   min-height: 36px;
-  padding: 0 14px;
+  padding: 0 12px;
   border-radius: var(--radius-sm);
   font-size: var(--text-sm);
   font-weight: 600;
+  white-space: nowrap;
   transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out);
 }
 
@@ -1090,8 +1266,14 @@ dialog.scene-dialog::backdrop {
 
   .top-toolbar {
     top: 8px;
+    gap: 6px;
+    padding: 4px 6px;
     max-width: calc(100% - 16px);
-    overflow-x: auto;
+  }
+
+  .top-toolbar .fps-readout,
+  .top-toolbar .toolbar-divider-fps {
+    display: none;
   }
 
   .bottom-cluster {

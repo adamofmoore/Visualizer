@@ -9,6 +9,7 @@ interface RangeSliderProps {
   step?: number;
   defaultValue?: number;
   unit?: string;
+  disabled?: boolean;
   formatValue?: (v: number) => string;
   onChange: (value: number) => void;
 }
@@ -21,6 +22,7 @@ export function RangeSlider({
   step = 1,
   defaultValue,
   unit = '',
+  disabled = false,
   formatValue,
   onChange,
 }: RangeSliderProps) {
@@ -34,7 +36,7 @@ export function RangeSlider({
   } as CSSProperties;
 
   return (
-    <div className="slider-field">
+    <div className={`slider-field ${disabled ? 'disabled' : ''}`}>
       <div className="slider-header">
         <label className="slider-label" htmlFor={id}>
           {label}
@@ -49,15 +51,16 @@ export function RangeSlider({
         max={max}
         step={step}
         value={value}
+        disabled={disabled}
         aria-valuetext={display}
         style={sliderStyle}
         onChange={(e) => onChange(Number(e.target.value))}
         onDoubleClick={() => {
-          if (defaultValue !== undefined) {
+          if (!disabled && defaultValue !== undefined) {
             onChange(defaultValue);
           }
         }}
-        title={defaultValue !== undefined ? 'Double-click to reset' : undefined}
+        title={!disabled && defaultValue !== undefined ? 'Double-click to reset' : undefined}
       />
     </div>
   );
