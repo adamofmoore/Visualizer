@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { SCENES, SCENE_MAP } from '../data/scenes';
+import type { AudioInputDevice, AudioSourceKind } from '../engine/audioEngine';
 import type {
   ControlTab,
   FxParams,
@@ -22,6 +23,9 @@ interface ControlPanelProps {
   palettes: Palette[];
   presets: Preset[];
   trackName: string | null;
+  sourceKind: AudioSourceKind | null;
+  audioInputs: AudioInputDevice[];
+  selectedMicId: string;
   imageInfo: { name: string; url: string; width: number; height: number } | null;
   onSelectScene: (id: SceneId) => void;
   onOpenSceneBrowser: () => void;
@@ -39,6 +43,9 @@ interface ControlPanelProps {
   ) => void;
   onPickAudio: () => void;
   onLoadDemo: () => void;
+  onStartTabAudio: () => void;
+  onStartMicAudio: (deviceId?: string) => void;
+  onSelectMicDevice: (deviceId: string) => void;
   onUnloadAudio: () => void;
   onPickImage: () => void;
   onClearImage: () => void;
@@ -90,6 +97,9 @@ export function ControlPanel({
   palettes,
   presets,
   trackName,
+  sourceKind,
+  audioInputs,
+  selectedMicId,
   imageInfo,
   onSelectScene,
   onOpenSceneBrowser,
@@ -104,6 +114,9 @@ export function ControlPanel({
   onUpdateOverlay,
   onPickAudio,
   onLoadDemo,
+  onStartTabAudio,
+  onStartMicAudio,
+  onSelectMicDevice,
   onUnloadAudio,
   onPickImage,
   onClearImage,
@@ -429,6 +442,54 @@ export function ControlPanel({
         {activeTab === 'media' && (
           <>
             <section className="section-block">
+              <h3 className="section-title">Live audio (Spotify, YouTube, Mac)</h3>
+              <p className="section-desc">
+                Pick a Chrome tab or screen with &quot;Also share audio&quot; for Spotify Web and
+                YouTube, or listen through your Mac microphone or BlackHole loopback.
+              </p>
+              <div className="btn-row">
+                <button type="button" className="btn-primary" onClick={onStartTabAudio}>
+                  Tab / Spotify
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => onStartMicAudio(selectedMicId || undefined)}
+                >
+                  Microphone
+                </button>
+              </div>
+              {audioInputs.length > 0 && (
+                <>
+                  <div className="field-row">
+                    <label className="field-label" htmlFor="mic-device-select">
+                      Microphone or loopback device
+                    </label>
+                  </div>
+                  <select
+                    id="mic-device-select"
+                    className="select-input"
+                    value={selectedMicId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      onSelectMicDevice(nextId);
+                      if (sourceKind === 'mic') {
+                        onStartMicAudio(nextId || undefined);
+                      }
+                    }}
+                  >
+                    <option value="">System default input</option>
+                    {audioInputs.map((dev) => (
+                      <option key={dev.deviceId} value={dev.deviceId}>
+                        {dev.label}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              )}
+            </section>
+
+            <section className="section-block">
               <h3 className="section-title">Audio track</h3>
               <p className="section-desc">
                 Choose a song file or drop MP3, WAV, M4A, OGG, or FLAC anywhere on the window.
@@ -437,15 +498,21 @@ export function ControlPanel({
                 <div className="media-preview">
                   <div className="media-meta">
                     <div className="media-meta-name">{trackName}</div>
-                    <div className="media-meta-sub">Loaded audio source</div>
+                    <div className="media-meta-sub">
+                      {sourceKind === 'tab'
+                        ? 'Live tab or system audio'
+                        : sourceKind === 'mic'
+                          ? 'Live microphone input'
+                          : 'Loaded audio track'}
+                    </div>
                   </div>
                   <button type="button" className="btn-secondary" onClick={onUnloadAudio}>
-                    Remove
+                    {sourceKind === 'tab' || sourceKind === 'mic' ? 'Stop' : 'Remove'}
                   </button>
                 </div>
               )}
               <div className="btn-row">
-                <button type="button" className="btn-primary" onClick={onPickAudio}>
+                <button type="button" className="btn-secondary" onClick={onPickAudio}>
                   Choose song
                 </button>
                 <button type="button" className="btn-secondary" onClick={onLoadDemo}>
@@ -542,6 +609,7 @@ export function ControlPanel({
                 label="Opacity"
                 value={state.imageOverlay.opacity}
                 defaultValue={85}
+                disabled={!imageInfo}
                 onChange={(v) => onUpdateOverlay('opacity', v)}
               />
               <RangeSlider
@@ -550,12 +618,14 @@ export function ControlPanel({
                 min={10}
                 max={150}
                 defaultValue={55}
+                disabled={!imageInfo}
                 onChange={(v) => onUpdateOverlay('size', v)}
               />
               <RangeSlider
                 label="Kick pulse"
                 value={state.imageOverlay.pulse}
                 defaultValue={40}
+                disabled={!imageInfo}
                 onChange={(v) => onUpdateOverlay('pulse', v)}
               />
               <RangeSlider
@@ -564,6 +634,7 @@ export function ControlPanel({
                 min={-100}
                 max={100}
                 defaultValue={0}
+                disabled={!imageInfo}
                 onChange={(v) => onUpdateOverlay('spin', v)}
               />
             </section>

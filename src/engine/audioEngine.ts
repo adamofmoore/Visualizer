@@ -1,10 +1,18 @@
 import type { AudioMetrics } from '../types';
 
+export type AudioSourceKind = 'file' | 'demo' | 'tab' | 'mic';
+
 export interface LoadedTrackInfo {
   name: string;
   duration: number;
   peaks: number[];
+  kind: AudioSourceKind;
   isDemo: boolean;
+}
+
+export interface AudioInputDevice {
+  deviceId: string;
+  label: string;
 }
 
 export class AudioEngine {
@@ -12,14 +20,16 @@ export class AudioEngine {
   private analyser: AnalyserNode | null = null;
   private masterGain: GainNode | null = null;
   private demoGain: GainNode | null = null;
+  private liveSource: MediaStreamAudioSourceNode | null = null;
+  private liveStream: MediaStream | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private recordDest: MediaStreamAudioDestinationNode | null = null;
   private loadSeq = 0;
 
   private buffer: AudioBuffer | null = null;
   private sourceNode: AudioBufferSourceNode | null = null;
+  private sourceKind: AudioSourceKind | null = null;
   private isPlaying = false;
-  private isDemoMode = false;
   private startCtxTime = 0;
   private pauseOffset = 0;
   private duration = 0;
@@ -32,7 +42,7 @@ export class AudioEngine {
   private demoStep = 0;
   private demoNextNoteTime = 0;
   private demoStartTime = 0;
-  private demoDuration = 64; // 64s seamless loop
+  private demoDuration = 64;
 
   // Analysis buffers & smoothed states
   private freqData: Uint8Array<ArrayBuffer> = new Uint8Array(1024);
@@ -49,10 +59,13 @@ export class AudioEngine {
   private beatPhase = 0;
 
   private onEndedCallback: (() => void) | null = null;
+  private onLiveEndedCallback: (() => void) | null = null;
 
   private ensureContext(): AudioContext {
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new AudioCtx();
       this.analyser = this.ctx.createAnalyser();
       this.analyser.fftSize = 2048;
@@ -65,10 +78,11 @@ export class AudioEngine {
 
       this.recordDest = this.ctx.createMediaStreamDestination();
 
-      // Route master -> analyser -> destination + recordDest
+      // File/demo master routes to speakers, analyser, and recorder.
+      // Live streams (tab/mic) connect only to analyser + recordDest so they never echo or feed back.
+      this.masterGain.connect(this.ctx.destination);
       this.masterGain.connect(this.analyser);
-      this.analyser.connect(this.ctx.destination);
-      this.analyser.connect(this.recordDest);
+      this.masterGain.connect(this.recordDest);
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
@@ -85,6 +99,10 @@ export class AudioEngine {
     this.onEndedCallback = cb;
   }
 
+  public setOnLiveEnded(cb: () => void): void {
+    this.onLiveEndedCallback = cb;
+  }
+
   public setVolume(v: number): void {
     this.volume = Math.max(0, Math.min(1, v));
     if (this.masterGain && this.ctx) {
@@ -99,9 +117,23 @@ export class AudioEngine {
     }
   }
 
+  public async listAudioInputs(): Promise<AudioInputDevice[]> {
+    if (!navigator.mediaDevices?.enumerateDevices) return [];
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      return devices
+        .filter((d) => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default')
+        .map((d, idx) => ({
+          deviceId: d.deviceId,
+          label: d.label || `Audio input ${idx + 1}`,
+        }));
+    } catch {
+      return [];
+    }
+  }
+
   public async loadFile(file: File): Promise<LoadedTrackInfo> {
     const seq = ++this.loadSeq;
-    this.stopInternal();
     const ctx = this.ensureContext();
     const arrayBuffer = await file.arrayBuffer();
     const decoded = await ctx.decodeAudioData(arrayBuffer);
@@ -110,8 +142,9 @@ export class AudioEngine {
       throw new Error('Superseded by newer audio load');
     }
 
+    this.stopInternal();
     this.buffer = decoded;
-    this.isDemoMode = false;
+    this.sourceKind = 'file';
     this.duration = decoded.duration;
     this.pauseOffset = 0;
     this.trackName = file.name.replace(/\.[^.]+$/, '');
@@ -121,6 +154,7 @@ export class AudioEngine {
       name: this.trackName,
       duration: this.duration,
       peaks,
+      kind: 'file',
       isDemo: false,
     };
   }
@@ -130,7 +164,7 @@ export class AudioEngine {
     this.stopInternal();
     this.ensureContext();
     this.buffer = null;
-    this.isDemoMode = true;
+    this.sourceKind = 'demo';
     this.duration = this.demoDuration;
     this.pauseOffset = 0;
     this.trackName = 'Pulse Lab (built-in synth)';
@@ -149,7 +183,133 @@ export class AudioEngine {
       name: this.trackName,
       duration: this.duration,
       peaks,
+      kind: 'demo',
       isDemo: true,
+    };
+  }
+
+  public async startTabAudio(): Promise<LoadedTrackInfo> {
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      throw new Error('Tab or system audio capture is not supported in this browser.');
+    }
+
+    const ctx = this.ensureContext();
+    const seq = ++this.loadSeq;
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      video: true,
+      audio: {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+      },
+    });
+
+    if (seq !== this.loadSeq) {
+      for (const t of stream.getTracks()) t.stop();
+      throw new Error('Superseded by newer audio load');
+    }
+
+    const audioTracks = stream.getAudioTracks();
+    if (audioTracks.length === 0) {
+      for (const t of stream.getTracks()) t.stop();
+      throw new Error('No audio track shared. Pick a Chrome tab or check "Also share audio".');
+    }
+
+    this.stopInternal();
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
+    const audioOnlyStream = new MediaStream(audioTracks);
+    const source = ctx.createMediaStreamSource(audioOnlyStream);
+    if (this.analyser) source.connect(this.analyser);
+    if (this.recordDest) source.connect(this.recordDest);
+
+    this.liveStream = stream;
+    this.liveSource = source;
+    this.buffer = null;
+    this.sourceKind = 'tab';
+    this.isPlaying = true;
+    this.duration = 0;
+    this.pauseOffset = 0;
+
+    const rawLabel = audioTracks[0].label || stream.getVideoTracks()[0]?.label || 'Tab / System audio';
+    this.trackName = `Live: ${rawLabel}`;
+
+    const handleEnded = () => {
+      if (this.liveStream === stream) {
+        this.unload();
+        this.onLiveEndedCallback?.();
+      }
+    };
+    for (const track of stream.getTracks()) {
+      track.addEventListener('ended', handleEnded, { once: true });
+    }
+
+    return {
+      name: this.trackName,
+      duration: 0,
+      peaks: [],
+      kind: 'tab',
+      isDemo: false,
+    };
+  }
+
+  public async startMicAudio(deviceId?: string): Promise<LoadedTrackInfo> {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error('Microphone input is not supported in this browser.');
+    }
+
+    const ctx = this.ensureContext();
+    const seq = ++this.loadSeq;
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        deviceId: deviceId ? { exact: deviceId } : undefined,
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+      },
+    });
+
+    if (seq !== this.loadSeq) {
+      for (const t of stream.getTracks()) t.stop();
+      throw new Error('Superseded by newer audio load');
+    }
+
+    this.stopInternal();
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
+    const source = ctx.createMediaStreamSource(stream);
+    if (this.analyser) source.connect(this.analyser);
+    if (this.recordDest) source.connect(this.recordDest);
+
+    this.liveStream = stream;
+    this.liveSource = source;
+    this.buffer = null;
+    this.sourceKind = 'mic';
+    this.isPlaying = true;
+    this.duration = 0;
+    this.pauseOffset = 0;
+
+    const label = stream.getAudioTracks()[0]?.label || 'Microphone';
+    this.trackName = `Live: ${label}`;
+
+    const handleEnded = () => {
+      if (this.liveStream === stream) {
+        this.unload();
+        this.onLiveEndedCallback?.();
+      }
+    };
+    for (const track of stream.getTracks()) {
+      track.addEventListener('ended', handleEnded, { once: true });
+    }
+
+    return {
+      name: this.trackName,
+      duration: 0,
+      peaks: [],
+      kind: 'mic',
+      isDemo: false,
     };
   }
 
@@ -157,7 +317,7 @@ export class AudioEngine {
     this.loadSeq++;
     this.stopInternal();
     this.buffer = null;
-    this.isDemoMode = false;
+    this.sourceKind = null;
     this.duration = 0;
     this.pauseOffset = 0;
     this.trackName = '';
@@ -177,10 +337,11 @@ export class AudioEngine {
 
   public play(): void {
     if (this.isPlaying) return;
-    if (!this.buffer && !this.isDemoMode) return;
+    if (this.sourceKind === 'tab' || this.sourceKind === 'mic') return;
+    if (!this.buffer && this.sourceKind !== 'demo') return;
 
     const ctx = this.ensureContext();
-    if (this.isDemoMode && this.masterGain) {
+    if (this.sourceKind === 'demo' && this.masterGain) {
       this.demoGain = ctx.createGain();
       this.demoGain.gain.value = 1;
       this.demoGain.connect(this.masterGain);
@@ -215,6 +376,11 @@ export class AudioEngine {
 
   public pause(): void {
     if (!this.isPlaying) return;
+    if (this.sourceKind === 'tab' || this.sourceKind === 'mic') {
+      this.unload();
+      this.onLiveEndedCallback?.();
+      return;
+    }
     this.pauseOffset = this.getCurrentTime();
     this.stopInternal();
   }
@@ -229,7 +395,7 @@ export class AudioEngine {
   }
 
   public seek(seconds: number): void {
-    if (this.duration <= 0) return;
+    if (this.duration <= 0 || this.sourceKind === 'tab' || this.sourceKind === 'mic') return;
     const clamped = Math.max(0, Math.min(this.duration, seconds));
     const wasPlaying = this.isPlaying;
     this.stopInternal();
@@ -241,10 +407,10 @@ export class AudioEngine {
 
   public getCurrentTime(): number {
     if (!this.ctx || !this.isPlaying) return this.pauseOffset;
-    if (this.isDemoMode) {
+    if (this.sourceKind === 'demo') {
       return (this.ctx.currentTime - this.demoStartTime) % this.demoDuration;
     }
-    if (this.duration > 0) {
+    if (this.sourceKind === 'file' && this.duration > 0) {
       return (this.ctx.currentTime - this.startCtxTime) % this.duration;
     }
     return 0;
@@ -256,6 +422,10 @@ export class AudioEngine {
 
   public getIsPlaying(): boolean {
     return this.isPlaying;
+  }
+
+  public getSourceKind(): AudioSourceKind | null {
+    return this.sourceKind;
   }
 
   private stopInternal(): void {
@@ -281,6 +451,20 @@ export class AudioEngine {
         // Already disconnected
       }
       this.demoGain = null;
+    }
+    if (this.liveSource) {
+      try {
+        this.liveSource.disconnect();
+      } catch {
+        // Already disconnected
+      }
+      this.liveSource = null;
+    }
+    if (this.liveStream) {
+      for (const track of this.liveStream.getTracks()) {
+        track.stop();
+      }
+      this.liveStream = null;
     }
   }
 
@@ -325,13 +509,12 @@ export class AudioEngine {
     return buf;
   }
 
-  // --- Built-in 122 BPM Web Audio electronic synth groove ---
   private scheduleDemoLoop(): void {
     if (!this.ctx || !this.demoGain) return;
-    const stepDur = 60 / 122 / 4; // 16th note
+    const stepDur = 60 / 122 / 4;
 
     const tick = () => {
-      if (!this.ctx || !this.demoGain || !this.isPlaying || !this.isDemoMode) return;
+      if (!this.ctx || !this.demoGain || !this.isPlaying || this.sourceKind !== 'demo') return;
       if (this.demoNextNoteTime < this.ctx.currentTime - 0.2) {
         this.demoNextNoteTime = this.ctx.currentTime + 0.02;
         const elapsed = (this.ctx.currentTime - this.demoStartTime) % this.demoDuration;
@@ -355,8 +538,7 @@ export class AudioEngine {
 
     const barStep = step % 16;
 
-    // 1. Punchy analog kick on quarter notes + occasional syncopated ghost
-    if (barStep % 4 === 0 || (step === 62)) {
+    if (barStep % 4 === 0 || step === 62) {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
@@ -371,7 +553,6 @@ export class AudioEngine {
       osc.stop(time + 0.3);
     }
 
-    // 2. Rolling sub bass (F minor progression: F1, Db1, Ab1, Eb1)
     const bassRoots = [43.65, 34.65, 51.91, 38.89];
     const chordIdx = Math.floor(step / 16) % 4;
     if (barStep % 2 === 0 && barStep % 4 !== 0) {
@@ -392,7 +573,6 @@ export class AudioEngine {
       osc.stop(time + stepDur * 1.9);
     }
 
-    // 3. Clap / snare on 2 and 4
     if (barStep === 4 || barStep === 12) {
       const noise = ctx.createBufferSource();
       noise.buffer = this.getNoiseBuffer(ctx);
@@ -410,7 +590,6 @@ export class AudioEngine {
       noise.stop(time + 0.16);
     }
 
-    // 4. Crisp off-beat hi-hats
     if (barStep % 2 === 1) {
       const dur = barStep % 4 === 3 ? 0.1 : 0.045;
       const noise = ctx.createBufferSource();
@@ -428,7 +607,6 @@ export class AudioEngine {
       noise.stop(time + dur + 0.01);
     }
 
-    // 5. Shimmering arpeggio synth (F minor pentatonic)
     const arpScale = [349.23, 415.3, 466.16, 523.25, 622.25, 698.46, 523.25, 415.3];
     const arpPattern = [0, 2, 3, 5, 4, 3, 2, 1, 0, 3, 5, 6, 4, 2, 3, 7];
     if (barStep % 2 === 0 || barStep === 11 || barStep === 15) {
@@ -449,7 +627,6 @@ export class AudioEngine {
       osc.stop(time + stepDur * 1.7);
     }
 
-    // 6. Warm atmospheric pad at start of each bar
     if (barStep === 0) {
       const padChords = [
         [174.61, 207.65, 261.63],
@@ -479,15 +656,15 @@ export class AudioEngine {
   }
 
   public analyze(dt: number, inputGainPct: number, decayPct: number): AudioMetrics {
-    // Gain multiplier: 50% = 1.0x unity, 0..100 -> 0.2x..3.0x
-    const gainMul = inputGainPct <= 50 ? 0.2 + (inputGainPct / 50) * 0.8 : 1.0 + ((inputGainPct - 50) / 50) * 2.0;
-    // Decay smoothing: higher decayPct holds hits longer
+    const gainMul =
+      inputGainPct <= 50
+        ? 0.2 + (inputGainPct / 50) * 0.8
+        : 1.0 + ((inputGainPct - 50) / 50) * 2.0;
     const releaseRate = Math.max(0.02, 1 - (decayPct / 100) * 0.92);
     const smoothDown = Math.min(1, dt * (2.5 + releaseRate * 14));
     const smoothUp = Math.min(1, dt * 28);
 
     if (!this.analyser || !this.isPlaying) {
-      // Gentle idle decay when paused
       const idleDecay = Math.min(1, dt * 5);
       this.sSub *= 1 - idleDecay;
       this.sKick *= 1 - idleDecay;
@@ -531,9 +708,11 @@ export class AudioEngine {
     const rawBass = avgBand(60, 240);
     const rawMids = avgBand(250, 2200);
     const rawHighs = avgBand(2400, 12000);
-    const rawEnergy = Math.min(1.5, rawSub * 0.3 + rawBass * 0.25 + rawMids * 0.25 + rawHighs * 0.2);
+    const rawEnergy = Math.min(
+      1.5,
+      rawSub * 0.3 + rawBass * 0.25 + rawMids * 0.25 + rawHighs * 0.2,
+    );
 
-    // Spectral flux + centroid
     let fluxSum = 0;
     let weightedFreq = 0;
     let totalMag = 0.0001;
@@ -548,7 +727,6 @@ export class AudioEngine {
     const rawFlux = Math.min(1.5, fluxSum / 26);
     const rawCentroid = Math.min(1, weightedFreq / totalMag / 140);
 
-    // Kick onset detection (sharp upward transient in kick band)
     const kickDelta = Math.max(0, rawKickBand - this.prevKickEnergy * 1.06);
     this.prevKickEnergy = this.prevKickEnergy * 0.8 + rawKickBand * 0.2;
     const rawKick = Math.min(1.6, kickDelta * 4.2 + Math.max(0, rawKickBand - 0.55) * 0.9);

@@ -10,10 +10,11 @@ A local-first, browser-based WebGL2 audio-reactive visual synthesizer. Drop any 
 
 ## What it does
 
-- **Audio engine:** Drop or pick any local `MP3`, `WAV`, `M4A`, `OGG`, or `FLAC` file with a waveform scrubber, or click **Demo beat** to test reactivity immediately with a built-in Web Audio synth groove.
+- **Live audio (Spotify, YouTube, Mac):** Click **Spotify / Tab audio** to capture audio directly from any Chrome tab or Mac screen, or click **Mic** to listen through your Mac microphone or a loopback driver like BlackHole.
+- **Audio files & demo groove:** Drop or pick any local `MP3`, `WAV`, `M4A`, `OGG`, or `FLAC` file with a waveform scrubber, or click **Demo** for a built-in Web Audio synth groove.
+- **Clean fullscreen stage:** Click **Fullscreen**, press `F`, or double-click the canvas; the side panel tucks away and floating controls auto-hide after 2.4 seconds of mouse stillness.
 - **Image attachment:** Drop any image to extract a 5-color palette automatically, distort it inside **Prism Image**, or composite it as an audio-reactive overlay (`Screen`, `Normal`, `Overlay`, `Difference`, or clean FX-bypass).
-- **Multi-pass FX pipeline:** Real-time **React / Decay / Brightness / Input gain**, ping-pong **Trails & Chaos**, **Heat** bloom, **Symmetry (0–12x)**, **Tiles**, **Twist**, **Slice**, 7 optical **Lens** styles, **Spin**, **Hue drift**, and **Vignette**.
-- **Presets & capture:** 9 factory presets, local preset save with JSON backup/restore, aspect framing (`Full`, `16:9`, `9:16`, `1:1`), PNG snapshots, and live video+audio recording.
+- **Multi-pass FX & capture:** **React / Decay / Brightness / Input gain**, ping-pong **Trails & Chaos**, **Heat** bloom, **Symmetry (0–12x)**, **Tiles**, **Twist**, **Slice**, 7 optical **Lens** styles, PNG snapshots, and live video+audio recording.
 
 ## Built-in scenes (17)
 

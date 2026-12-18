@@ -1,4 +1,5 @@
 import { useRef } from 'react';
+import type { AudioSourceKind } from '../engine/audioEngine';
 import type { AspectMode, Palette, SceneDef } from '../types';
 
 interface PlaybackDockProps {
@@ -6,7 +7,9 @@ interface PlaybackDockProps {
   palette: Palette;
   aspect: AspectMode;
   isRecording: boolean;
+  isFullscreen: boolean;
   trackName: string | null;
+  sourceKind: AudioSourceKind | null;
   peaks: number[];
   isPlaying: boolean;
   currentTime: number;
@@ -19,11 +22,15 @@ interface PlaybackDockProps {
   onCycleAspect: () => void;
   onSnapshot: () => void;
   onToggleRecord: () => void;
+  onToggleFullscreen: () => void;
   onTogglePlay: () => void;
   onSeek: (seconds: number) => void;
   onPickAudio: () => void;
   onLoadDemo: () => void;
+  onStartTabAudio: () => void;
+  onStartMicAudio: () => void;
   onUnloadAudio: () => void;
+  onChromeHoverChange?: (hovered: boolean) => void;
 }
 
 function formatTime(sec: number): string {
@@ -38,7 +45,9 @@ export function PlaybackDock({
   palette,
   aspect,
   isRecording,
+  isFullscreen,
   trackName,
+  sourceKind,
   peaks,
   isPlaying,
   currentTime,
@@ -51,13 +60,18 @@ export function PlaybackDock({
   onCycleAspect,
   onSnapshot,
   onToggleRecord,
+  onToggleFullscreen,
   onTogglePlay,
   onSeek,
   onPickAudio,
   onLoadDemo,
+  onStartTabAudio,
+  onStartMicAudio,
   onUnloadAudio,
+  onChromeHoverChange,
 }: PlaybackDockProps) {
   const scrubberRef = useRef<HTMLDivElement>(null);
+  const isLiveInput = sourceKind === 'tab' || sourceKind === 'mic';
 
   const seekFromClientX = (clientX: number) => {
     const el = scrubberRef.current;
@@ -70,7 +84,11 @@ export function PlaybackDock({
   const progressRatio = duration > 0 ? currentTime / duration : 0;
 
   return (
-    <div className="bottom-cluster">
+    <div
+      className="bottom-cluster"
+      onPointerEnter={() => onChromeHoverChange?.(true)}
+      onPointerLeave={() => onChromeHoverChange?.(false)}
+    >
       <div className="dock-row" role="toolbar" aria-label="Quick scene actions">
         <div className="scene-stepper">
           <button type="button" aria-label="Previous scene" onClick={onPrevScene}>
@@ -128,10 +146,38 @@ export function PlaybackDock({
         >
           {isRecording ? 'Stop rec' : 'Rec'}
         </button>
+
+        <button
+          type="button"
+          className={`dock-btn ${isFullscreen ? 'active' : ''}`}
+          onClick={onToggleFullscreen}
+          title="Toggle clean fullscreen stage (F)"
+        >
+          {isFullscreen ? 'Exit full' : 'Fullscreen'}
+        </button>
       </div>
 
       <div className="playback-bar" aria-label="Audio playback">
-        {trackName ? (
+        {trackName && isLiveInput ? (
+          <div className="live-bar-row">
+            <div className="live-source-info">
+              <span className="live-source-hint">
+                {sourceKind === 'tab' ? 'Tab / System' : 'Microphone'}
+              </span>
+              <span className="live-source-name" title={trackName}>
+                {trackName.replace(/^Live:\s*/i, '')}
+              </span>
+            </div>
+            <div className="source-actions">
+              <button type="button" className="btn-secondary" onClick={onToggleFullscreen}>
+                {isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+              </button>
+              <button type="button" className="btn-secondary" onClick={onUnloadAudio}>
+                Stop audio
+              </button>
+            </div>
+          </div>
+        ) : trackName ? (
           <>
             <button
               type="button"
@@ -200,15 +246,29 @@ export function PlaybackDock({
           </>
         ) : (
           <div className="track-empty-cta">
-            <span className="track-empty-label">
-              Drop a song or image anywhere, or try the built-in synth groove
-            </span>
-            <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
-              <button type="button" className="btn-primary" onClick={onPickAudio}>
-                Choose song
+            <span className="track-empty-label">Listen to audio</span>
+            <div className="source-actions">
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={onStartTabAudio}
+                title="Capture audio from Spotify Web, YouTube, or Mac system audio"
+              >
+                Spotify / Tab audio
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={onStartMicAudio}
+                title="Listen through your Mac microphone or loopback device"
+              >
+                Mic
+              </button>
+              <button type="button" className="btn-secondary" onClick={onPickAudio}>
+                Song file
               </button>
               <button type="button" className="btn-secondary" onClick={onLoadDemo}>
-                Demo beat
+                Demo
               </button>
             </div>
           </div>

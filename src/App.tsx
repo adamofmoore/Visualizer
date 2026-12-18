@@ -11,7 +11,7 @@ import {
   getInitialState,
 } from './data/scenes';
 import { AudioEngine } from './engine/audioEngine';
-import type { LoadedTrackInfo } from './engine/audioEngine';
+import type { AudioInputDevice, LoadedTrackInfo } from './engine/audioEngine';
 import { WebGLRenderer } from './engine/webglRenderer';
 import type {
   AspectMode,
@@ -84,8 +84,12 @@ export function App() {
   const [customPalette, setCustomPalette] = useState<Palette | null>(null);
   const [userPresets, setUserPresets] = useState<Preset[]>(() => loadSavedPresets());
   const [trackInfo, setTrackInfo] = useState<LoadedTrackInfo | null>(null);
+  const [audioInputs, setAudioInputs] = useState<AudioInputDevice[]>([]);
+  const [selectedMicId, setSelectedMicId] = useState('');
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [chromeHidden, setChromeHidden] = useState(false);
 
   const [imageInfo, setImageInfo] = useState<{
     name: string;
@@ -109,6 +113,10 @@ export function App() {
   const stateRef = useRef<VisualizerState>(state);
   const paletteRef = useRef<Palette>(PALETTES[0]);
   const toastTimerRef = useRef<number | null>(null);
+  const idleTimerRef = useRef<number | null>(null);
+  const chromeHoveredRef = useRef(false);
+  const dockBeforeFullscreenRef = useRef<PanelDock>('right');
+  const dockRef = useRef<PanelDock>(dock);
 
   const allPalettes = useMemo(
     () => (customPalette ? [customPalette, ...PALETTES] : PALETTES),
@@ -124,14 +132,35 @@ export function App() {
 
   stateRef.current = state;
   paletteRef.current = activePalette;
+  dockRef.current = dock;
 
   const showToast = useCallback((message: string) => {
     setToast(message);
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
     }
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 2400);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
   }, []);
+
+  const refreshAudioInputs = useCallback(async () => {
+    if (!audioRef.current) return;
+    const list = await audioRef.current.listAudioInputs();
+    setAudioInputs(list);
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    if (!document.fullscreenElement) {
+      if (typeof document.documentElement.requestFullscreen !== 'function') {
+        showToast('Fullscreen is not supported in this browser.');
+        return;
+      }
+      void document.documentElement.requestFullscreen().catch(() => {
+        showToast('Fullscreen is blocked by this browser window.');
+      });
+    } else if (typeof document.exitFullscreen === 'function') {
+      void document.exitFullscreen().catch(() => {});
+    }
+  }, [showToast]);
 
   // Persist user presets
   useEffect(() => {
@@ -144,13 +173,93 @@ export function App() {
 
   // Initialize AudioEngine & Recorder once
   useEffect(() => {
-    audioRef.current = new AudioEngine();
+    const engine = new AudioEngine();
+    engine.setOnLiveEnded(() => {
+      setTrackInfo(null);
+      setIsPlaying(false);
+      setCurrentTime(0);
+      showToast('Live audio stopped');
+    });
+    audioRef.current = engine;
     recorderRef.current = new CanvasVideoRecorder();
+    void engine.listAudioInputs().then(setAudioInputs);
+
+    const onDeviceChange = () => {
+      void engine.listAudioInputs().then(setAudioInputs);
+    };
+    navigator.mediaDevices?.addEventListener?.('devicechange', onDeviceChange);
+
     return () => {
+      navigator.mediaDevices?.removeEventListener?.('devicechange', onDeviceChange);
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
       recorderRef.current?.abort();
       audioRef.current?.dispose();
     };
-  }, []);
+  }, [showToast]);
+
+  // Track Fullscreen state & auto-hide panel + floating chrome on idle
+  useEffect(() => {
+    const onFsChange = () => {
+      const active = Boolean(document.fullscreenElement);
+      setIsFullscreen(active);
+      if (active) {
+        dockBeforeFullscreenRef.current = dockRef.current;
+        setDock('hidden');
+        setChromeHidden(false);
+        showToast('Fullscreen — move mouse for controls, Esc to exit');
+      } else {
+        setChromeHidden(false);
+        if (idleTimerRef.current !== null) {
+          window.clearTimeout(idleTimerRef.current);
+          idleTimerRef.current = null;
+        }
+        setDock(dockBeforeFullscreenRef.current);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, [showToast]);
+
+  useEffect(() => {
+    if (!isFullscreen || sceneBrowserOpen || dock !== 'hidden') {
+      setChromeHidden(false);
+      if (idleTimerRef.current !== null) {
+        window.clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
+      return;
+    }
+
+    const wake = () => {
+      setChromeHidden(false);
+      if (idleTimerRef.current !== null) {
+        window.clearTimeout(idleTimerRef.current);
+      }
+      idleTimerRef.current = window.setTimeout(() => {
+        if (!chromeHoveredRef.current) {
+          setChromeHidden(true);
+        }
+      }, 2400);
+    };
+
+    wake();
+    window.addEventListener('pointermove', wake);
+    window.addEventListener('pointerdown', wake);
+    window.addEventListener('keydown', wake);
+
+    return () => {
+      window.removeEventListener('pointermove', wake);
+      window.removeEventListener('pointerdown', wake);
+      window.removeEventListener('keydown', wake);
+      if (idleTimerRef.current !== null) {
+        window.clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
+    };
+  }, [isFullscreen, sceneBrowserOpen, dock]);
 
   // Initialize WebGL2 renderer & main animation loop
   useEffect(() => {
@@ -399,6 +508,48 @@ export function App() {
     showToast('Playing built-in demo beat');
   }, [showToast]);
 
+  const handleStartTabAudio = useCallback(async () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    try {
+      const info = await audio.startTabAudio();
+      setTrackInfo(info);
+      setCurrentTime(0);
+      setIsPlaying(true);
+      showToast('Connected to live tab / system audio');
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'NotAllowedError') {
+        showToast('Audio sharing cancelled');
+        return;
+      }
+      if (err instanceof Error && err.message.includes('Superseded')) return;
+      showToast(err instanceof Error ? err.message : 'Could not start tab audio capture.');
+    }
+  }, [showToast]);
+
+  const handleStartMicAudio = useCallback(
+    async (deviceId?: string) => {
+      const audio = audioRef.current;
+      if (!audio) return;
+      try {
+        const info = await audio.startMicAudio(deviceId);
+        setTrackInfo(info);
+        setCurrentTime(0);
+        setIsPlaying(true);
+        void refreshAudioInputs();
+        showToast(`Listening to ${info.name.replace(/^Live:\s*/i, '')}`);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'NotAllowedError') {
+          showToast('Microphone permission denied');
+          return;
+        }
+        if (err instanceof Error && err.message.includes('Superseded')) return;
+        showToast(err instanceof Error ? err.message : 'Could not open microphone.');
+      }
+    },
+    [refreshAudioInputs, showToast],
+  );
+
   const handleUnloadAudio = useCallback(() => {
     audioRef.current?.unload();
     setTrackInfo(null);
@@ -577,6 +728,8 @@ export function App() {
         if (!audio) return;
         if (!trackInfo) {
           handleLoadDemo();
+        } else if (trackInfo.kind === 'tab' || trackInfo.kind === 'mic') {
+          showToast('Live audio active — click Stop audio to disconnect');
         } else {
           setIsPlaying(audio.togglePlay());
         }
@@ -599,11 +752,7 @@ export function App() {
       } else if (e.key === 'ArrowLeft') {
         stepScene(-1);
       } else if (e.key === 'f' || e.key === 'F') {
-        if (!document.fullscreenElement) {
-          void document.documentElement.requestFullscreen().catch(() => {});
-        } else {
-          void document.exitFullscreen().catch(() => {});
-        }
+        toggleFullscreen();
       }
     };
 
@@ -617,7 +766,9 @@ export function App() {
     handleToggleRecord,
     sceneBrowserOpen,
     shuffleLook,
+    showToast,
     stepScene,
+    toggleFullscreen,
     trackInfo,
   ]);
 
@@ -675,10 +826,15 @@ export function App() {
         }}
       />
 
-      <main className="stage-wrap">
+      <main className={`stage-wrap ${chromeHidden ? 'chrome-hidden' : ''}`}>
         <canvas
           ref={canvasRef}
           className={`stage-canvas ${activeSceneDef.reactionDiffusion ? 'paintable' : ''}`}
+          onDoubleClick={() => {
+            if (!activeSceneDef.reactionDiffusion) {
+              toggleFullscreen();
+            }
+          }}
           onPointerDown={(e) => {
             e.currentTarget.setPointerCapture(e.pointerId);
             const rect = e.currentTarget.getBoundingClientRect();
@@ -712,8 +868,17 @@ export function App() {
           }}
         />
 
-        <header className="top-toolbar">
-          <span className="brand-mark">Photism Local</span>
+        <header
+          className="top-toolbar"
+          onPointerEnter={() => {
+            chromeHoveredRef.current = true;
+            setChromeHidden(false);
+          }}
+          onPointerLeave={() => {
+            chromeHoveredRef.current = false;
+          }}
+        >
+          <span className="brand-mark">Visualizer</span>
           <span className="toolbar-divider" aria-hidden="true" />
           <div className="segmented" role="group" aria-label="Panel dock position">
             <button
@@ -738,8 +903,16 @@ export function App() {
               Hide
             </button>
           </div>
-          <span className="toolbar-divider" aria-hidden="true" />
+          <span className="toolbar-divider toolbar-divider-fps" aria-hidden="true" />
           <span className="fps-readout tabular">{fps} fps</span>
+          <button
+            type="button"
+            className={`dock-btn ${isFullscreen ? 'active' : ''}`}
+            onClick={toggleFullscreen}
+            title="Toggle fullscreen (F)"
+          >
+            {isFullscreen ? 'Exit full' : 'Fullscreen'}
+          </button>
           {isRecording && <span className="rec-indicator">Recording</span>}
         </header>
 
@@ -763,7 +936,9 @@ export function App() {
           palette={activePalette}
           aspect={state.aspect}
           isRecording={isRecording}
+          isFullscreen={isFullscreen}
           trackName={trackInfo?.name ?? null}
+          sourceKind={trackInfo?.kind ?? null}
           peaks={trackInfo?.peaks ?? []}
           isPlaying={isPlaying}
           currentTime={currentTime}
@@ -776,6 +951,7 @@ export function App() {
           onCycleAspect={cycleAspect}
           onSnapshot={handleSnapshot}
           onToggleRecord={() => void handleToggleRecord()}
+          onToggleFullscreen={toggleFullscreen}
           onTogglePlay={() => {
             if (!audioRef.current) return;
             setIsPlaying(audioRef.current.togglePlay());
@@ -786,7 +962,13 @@ export function App() {
           }}
           onPickAudio={() => audioInputRef.current?.click()}
           onLoadDemo={handleLoadDemo}
+          onStartTabAudio={() => void handleStartTabAudio()}
+          onStartMicAudio={() => void handleStartMicAudio(selectedMicId || undefined)}
           onUnloadAudio={handleUnloadAudio}
+          onChromeHoverChange={(hovered) => {
+            chromeHoveredRef.current = hovered;
+            if (hovered) setChromeHidden(false);
+          }}
         />
       </main>
 
@@ -798,6 +980,9 @@ export function App() {
           palettes={allPalettes}
           presets={allPresets}
           trackName={trackInfo?.name ?? null}
+          sourceKind={trackInfo?.kind ?? null}
+          audioInputs={audioInputs}
+          selectedMicId={selectedMicId}
           imageInfo={imageInfo}
           onSelectScene={selectScene}
           onOpenSceneBrowser={() => setSceneBrowserOpen(true)}
@@ -812,6 +997,9 @@ export function App() {
           onUpdateOverlay={updateOverlay}
           onPickAudio={() => audioInputRef.current?.click()}
           onLoadDemo={handleLoadDemo}
+          onStartTabAudio={() => void handleStartTabAudio()}
+          onStartMicAudio={(id) => void handleStartMicAudio(id)}
+          onSelectMicDevice={setSelectedMicId}
           onUnloadAudio={handleUnloadAudio}
           onPickImage={() => imageInputRef.current?.click()}
           onClearImage={handleClearImage}
