@@ -138,25 +138,39 @@ export function SceneBrowserDialog({
         </div>
       </div>
 
-      <div className="scene-grid">
-        {filtered.map((scene) => (
-          <button
-            key={scene.id}
-            type="button"
-            className="scene-card"
-            aria-pressed={scene.id === currentSceneId}
-            onClick={() => {
-              onSelect(scene.id);
-              onClose();
-            }}
-          >
-            <span className="scene-card-name">{scene.name}</span>
-            <span className="scene-card-cat">
-              {CATEGORY_LABELS[scene.category]} · {scene.modes.length} modes
-            </span>
-            <span className="scene-card-desc">{scene.summary}</span>
-          </button>
-        ))}
+      <div className="scene-grid-scroll">
+        <div className="scene-grid">
+          {filtered.map((scene) => (
+            <button
+              key={scene.id}
+              type="button"
+              className="scene-card"
+              aria-pressed={scene.id === currentSceneId}
+              onClick={() => {
+                onSelect(scene.id);
+                onClose();
+              }}
+            >
+              <span className="scene-card-thumb-wrap">
+                <img
+                  className="scene-card-thumb"
+                  src={`./previews/${scene.id}.webp`}
+                  alt={`${scene.name} scene example`}
+                  width={480}
+                  height={270}
+                  decoding="async"
+                />
+              </span>
+              <span className="scene-card-body">
+                <span className="scene-card-name">{scene.name}</span>
+                <span className="scene-card-cat">
+                  {CATEGORY_LABELS[scene.category]} · {scene.modes.length} modes
+                </span>
+                <span className="scene-card-desc">{scene.summary}</span>
+              </span>
+            </button>
+          ))}
+        </div>
       </div>
     </dialog>
   );
